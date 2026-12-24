@@ -275,7 +275,10 @@ td.sum{font:600 12px var(--mono);text-align:right;color:var(--txt2);white-space:
           <select id="selCtrl"></select>
 
           <label class="fl" for="selGpu">Ускоритель GPU</label>
-          <select id="selGpu"></select>
+          <div class="row">
+            <select id="selGpu"></select>
+            <div class="step"><button type="button" data-step="gpuQty:-1">−</button><input id="gpuQty" type="number" min="1" max="1" value="1"><button type="button" data-step="gpuQty:1">+</button></div>
+          </div>
           <p class="note" id="gpuNote"></p>
 
           <div style="display:flex;gap:9px;flex-wrap:wrap;margin-top:20px">
@@ -365,7 +368,7 @@ td.sum{font:600 12px var(--mono);text-align:right;color:var(--txt2);white-space:
 const $ = id => document.getElementById(id);
 const S = {
   vendor:"all", cpu:"", cpuQty:1, platform:"", ram:"", ramQty:1,
-  disks:[{code:"",qty:1}], nic:"", ctrl:"", gpu:"",
+  disks:[{code:"",qty:1}], nic:"", ctrl:"", gpu:"", gpuQty:1, gpuQty:1, gpuQty:1, gpuQty:1, gpuQty:1,
   cat:{platform:[],cpu:[],ram:[],ssd:[],hdd:[],nic:[],controller:[],gpu:[]},
   byCode:new Map(), platformSockets:new Set(),
   res:null, specId:null, specs:[], drawerSpec:null, rates:null, timer:null, busy:false
@@ -530,14 +533,12 @@ function renderAll(){
   } else { $("ramNote").textContent=""; }
 
   syncDisks(); renderDisks();
-  fill("selNic",S.cat.nic,S.nic,"— без адаптера —");
+  fill("selNic",S.cat.nic.filter(x=>(p&&p.attrs.ocp)||!x.attrs.ocp),S.nic,"— без адаптера —");
   fill("selCtrl",S.cat.controller,S.ctrl,"— без контроллера —");
   const gmax=(p&&p.attrs.gpu_max)||0;
   fill("selGpu",gmax?S.cat.gpu:[],S.gpu,gmax?"— без ускорителя —":"GPU не поддерживается платформой");
   $("selGpu").disabled=!gmax;
-  $("gpuNote").textContent=gmax
-    ? ("Платформа заявляет до "+gmax+" GPU"+(p.attrs.gpu_width?" · ширина до "+p.attrs.gpu_width+" слотов":""))
-    : "Платформа не заявляет поддержку GPU — установка запрещена.";
+  updateGpuMax();
   $("btnKp").disabled=!S.specId;
   $("saveNote").textContent=S.specId?("Редактируется спецификация #"+S.specId+" · сохранение обновит её"):"Новая сборка · сохранение создаст спецификацию";
 }
@@ -556,6 +557,11 @@ function renderPlatSpecs(){
   t.push(a.gpu_max
     ? '<span class="tag gpu">GPU до <b>'+esc(a.gpu_max)+'</b>'+(a.gpu_width?" · "+esc(a.gpu_width)+"-slot":"")+'</span>'
     : '<span class="tag gpu off">GPU не заявлена</span>');
+  if(a.lan) t.push('<span class="tag">LAN onboard '+esc(a.lan)+'</span>');
+  if(a.lan) t.push('<span class="tag">LAN onboard '+esc(a.lan)+'</span>');
+  if(a.lan) t.push('<span class="tag">LAN onboard '+esc(a.lan)+'</span>');
+  if(a.lan) t.push('<span class="tag">LAN onboard '+esc(a.lan)+'</span>');
+  if(a.lan) t.push('<span class="tag">LAN onboard '+esc(a.lan)+'</span>');
   if(a.nvme) t.push('<span class="tag">NVMe</span>');
     if(a.sas) t.push('<span class="tag">SAS onboard</span>');
   else if(a.sas_bays) t.push('<span class="tag gpu off">SAS только через HBA/RAID</span>');
@@ -594,16 +600,16 @@ $("segVendor").addEventListener("click",e=>{
   const b=e.target.closest("button[data-v]"); if(!b) return;
   S.vendor=b.dataset.v;
   [...$("segVendor").children].forEach(x=>x.classList.toggle("on",x===b));
-  S.platform=""; S._ramTouched=false; seedDefaults(); renderAll(); scheduleCheck();
+  S._ramTouched=false; seedDefaults(); renderAll(); scheduleCheck();
 });
-$("selCpu").onchange=()=>{ S.cpu=$("selCpu").value; S.platform=""; S._ramTouched=false; seedDefaults(); renderAll(); scheduleCheck(); };
+$("selCpu").onchange=()=>{ S.cpu=$("selCpu").value; S._ramTouched=false; seedDefaults(); renderAll(); scheduleCheck(); };
 $("selPlatform").onchange=()=>{ S.platform=$("selPlatform").value; S._ramTouched=false; S.gpu=""; syncRam(); syncDisks(); renderAll(); scheduleCheck(); };
 $("selRam").onchange=()=>{ S.ram=$("selRam").value; scheduleCheck(); };
 $("selNic").onchange=()=>{ S.nic=$("selNic").value; scheduleCheck(); };
 $("selCtrl").onchange=()=>{ S.ctrl=$("selCtrl").value; syncDisks(); renderDisks(); scheduleCheck(); };
-$("selGpu").onchange=()=>{ S.gpu=$("selGpu").value; scheduleCheck(); };
+$("selGpu").onchange=()=>{ S.gpu=$("selGpu").value; updateGpuMax(); scheduleCheck(); };
 $("cpuQty").onchange=()=>{ S.cpuQty=Math.max(1,Math.min(+$("cpuQty").max||2,+$("cpuQty").value||1));
-  $("cpuQty").value=S.cpuQty; S.platform=""; S._ramTouched=false; seedDefaults(); renderAll(); scheduleCheck(); };
+  $("cpuQty").value=S.cpuQty; S._ramTouched=false; seedDefaults(); renderAll(); scheduleCheck(); };
 $("ramQty").onchange=()=>{ S._ramTouched=true;
   S.ramQty=Math.max(+$("ramQty").min||1,Math.min(+$("ramQty").max||99,+$("ramQty").value||1));
   $("ramQty").value=S.ramQty; scheduleCheck(); };
@@ -629,9 +635,64 @@ function payloadItems(){
   S.disks.forEach(d=>{ if(d.code) out.push({code:d.code,qty:d.qty}); });
   if(S.nic) out.push({code:S.nic,qty:1});
   if(S.ctrl) out.push({code:S.ctrl,qty:1});
-  if(S.gpu) out.push({code:S.gpu,qty:1});
+  if(S.gpu) out.push({code:S.gpu,qty:S.gpuQty||1});
   return out;
 }
+function updateGpuMax(){
+  const p=S.byCode.get(S.platform); const g=S.byCode.get(S.gpu);
+  const gmax=(p&&p.attrs.gpu_max)||0; const gw=(g&&g.attrs.width)||1; const x16=(p&&p.attrs.pcie_x16)||0;
+  const eff=gmax?Math.max(1,Math.min(gmax,Math.floor(gmax/gw),x16?x16:gmax)):1;
+  $("gpuQty").max=eff; if(+$("gpuQty").value>eff){$("gpuQty").value=eff;}
+  S.gpuQty=+$("gpuQty").value||1; $("gpuQty").disabled=!gmax;
+  $("gpuNote").textContent=gmax
+    ?("Платформа: до "+gmax+" однокслотовых GPU; выбрана "+gw+"-slot → до "+eff+(x16?" · PCIe x16: "+x16:""))
+    :"Платформа не заявляет поддержку GPU — установка запрещена.";
+}
+$("gpuQty").onchange=()=>{ S.gpuQty=Math.max(1,Math.min(+$("gpuQty").max||1,+$("gpuQty").value||1)); $("gpuQty").value=S.gpuQty; scheduleCheck(); };
+function updateGpuMax(){
+  const p=S.byCode.get(S.platform); const g=S.byCode.get(S.gpu);
+  const gmax=(p&&p.attrs.gpu_max)||0; const gw=(g&&g.attrs.width)||1; const x16=(p&&p.attrs.pcie_x16)||0;
+  const eff=gmax?Math.max(1,Math.min(gmax,Math.floor(gmax/gw),x16?x16:gmax)):1;
+  $("gpuQty").max=eff; if(+$("gpuQty").value>eff){$("gpuQty").value=eff;}
+  S.gpuQty=+$("gpuQty").value||1; $("gpuQty").disabled=!gmax;
+  $("gpuNote").textContent=gmax
+    ?("Платформа: до "+gmax+" однокслотовых GPU; выбрана "+gw+"-slot → до "+eff+(x16?" · PCIe x16: "+x16:""))
+    :"Платформа не заявляет поддержку GPU — установка запрещена.";
+}
+$("gpuQty").onchange=()=>{ S.gpuQty=Math.max(1,Math.min(+$("gpuQty").max||1,+$("gpuQty").value||1)); $("gpuQty").value=S.gpuQty; scheduleCheck(); };
+function updateGpuMax(){
+  const p=S.byCode.get(S.platform); const g=S.byCode.get(S.gpu);
+  const gmax=(p&&p.attrs.gpu_max)||0; const gw=(g&&g.attrs.width)||1; const x16=(p&&p.attrs.pcie_x16)||0;
+  const eff=gmax?Math.max(1,Math.min(gmax,Math.floor(gmax/gw),x16?x16:gmax)):1;
+  $("gpuQty").max=eff; if(+$("gpuQty").value>eff){$("gpuQty").value=eff;}
+  S.gpuQty=+$("gpuQty").value||1; $("gpuQty").disabled=!gmax;
+  $("gpuNote").textContent=gmax
+    ?("Платформа: до "+gmax+" однокслотовых GPU; выбрана "+gw+"-slot → до "+eff+(x16?" · PCIe x16: "+x16:""))
+    :"Платформа не заявляет поддержку GPU — установка запрещена.";
+}
+$("gpuQty").onchange=()=>{ S.gpuQty=Math.max(1,Math.min(+$("gpuQty").max||1,+$("gpuQty").value||1)); $("gpuQty").value=S.gpuQty; scheduleCheck(); };
+function updateGpuMax(){
+  const p=S.byCode.get(S.platform); const g=S.byCode.get(S.gpu);
+  const gmax=(p&&p.attrs.gpu_max)||0; const gw=(g&&g.attrs.width)||1; const x16=(p&&p.attrs.pcie_x16)||0;
+  const eff=gmax?Math.max(1,Math.min(gmax,Math.floor(gmax/gw),x16?x16:gmax)):1;
+  $("gpuQty").max=eff; if(+$("gpuQty").value>eff){$("gpuQty").value=eff;}
+  S.gpuQty=+$("gpuQty").value||1; $("gpuQty").disabled=!gmax;
+  $("gpuNote").textContent=gmax
+    ?("Платформа: до "+gmax+" однокслотовых GPU; выбрана "+gw+"-slot → до "+eff+(x16?" · PCIe x16: "+x16:""))
+    :"Платформа не заявляет поддержку GPU — установка запрещена.";
+}
+$("gpuQty").onchange=()=>{ S.gpuQty=Math.max(1,Math.min(+$("gpuQty").max||1,+$("gpuQty").value||1)); $("gpuQty").value=S.gpuQty; scheduleCheck(); };
+function updateGpuMax(){
+  const p=S.byCode.get(S.platform); const g=S.byCode.get(S.gpu);
+  const gmax=(p&&p.attrs.gpu_max)||0; const gw=(g&&g.attrs.width)||1; const x16=(p&&p.attrs.pcie_x16)||0;
+  const eff=gmax?Math.max(1,Math.min(gmax,Math.floor(gmax/gw),x16?x16:gmax)):1;
+  $("gpuQty").max=eff; if(+$("gpuQty").value>eff){$("gpuQty").value=eff;}
+  S.gpuQty=+$("gpuQty").value||1; $("gpuQty").disabled=!gmax;
+  $("gpuNote").textContent=gmax
+    ?("Платформа: до "+gmax+" однокслотовых GPU; выбрана "+gw+"-slot → до "+eff+(x16?" · PCIe x16: "+x16:""))
+    :"Платформа не заявляет поддержку GPU — установка запрещена.";
+}
+$("gpuQty").onchange=()=>{ S.gpuQty=Math.max(1,Math.min(+$("gpuQty").max||1,+$("gpuQty").value||1)); $("gpuQty").value=S.gpuQty; scheduleCheck(); };
 function scheduleCheck(ms){ clearTimeout(S.timer); S.timer=setTimeout(doCheck,ms==null?260:ms); }
 async function doCheck(){
   if(!S.platform){ S.res=null; renderResult(); return; }
@@ -840,7 +901,7 @@ $("drawerEdit").onclick=async()=>{
   const ram=items.find(i=>i.type==="ram"); if(ram){ S.ram=ram.code; S.ramQty=ram.qty; S._ramTouched=true; }
   const nic=items.find(i=>i.type==="nic"); S.nic=nic?nic.code:"";
   const ct=items.find(i=>i.type==="controller"); S.ctrl=ct?ct.code:"";
-  const gp=items.find(i=>i.type==="gpu"); S.gpu=gp?gp.code:"";
+  const gp=items.find(i=>i.type==="gpu"); S.gpu=gp?gp.code:""; S.gpuQty=gp?(gp.qty||1):1;
   closeDrawer(); switchTab("cfg"); renderAll(); scheduleCheck(0); toast("Загружено в конфигуратор");
 };
 /* ---------- старт ---------- */
